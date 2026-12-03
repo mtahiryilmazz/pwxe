@@ -548,7 +548,17 @@ function Resolve-ValidatedOutputPath {
         $resolved = $CallerSessionState.Path.GetUnresolvedProviderPathFromPSPath($RawOutput, [ref]$outProvider, [ref]$outDrive)
     }
     catch {
-        Stop-Build 'PWX1005' "Output path is invalid: $RawOutput"
+        if ($RawOutput -match '^([^\\/:]+):[\\/](.+)$') {
+            $drvObj = Get-PSDrive -Name $Matches[1] -ErrorAction SilentlyContinue
+            if ($drvObj -and $drvObj.Provider.Name -eq 'FileSystem' -and $drvObj.Root) {
+                $resolved = Join-Path $drvObj.Root $Matches[2]
+                $outProvider = $drvObj.Provider
+            } else {
+                Stop-Build 'PWX1005' "Output path is invalid: $RawOutput"
+            }
+        } else {
+            Stop-Build 'PWX1005' "Output path is invalid: $RawOutput"
+        }
     }
 
     if ($outProvider -and $outProvider.Name -ne 'FileSystem') {
@@ -618,7 +628,17 @@ function Resolve-ValidatedOutputPath {
         $resolved = [IO.Path]::GetFullPath($resolved)
     }
     catch {
-        Stop-Build 'PWX1005' "Output path is invalid: $RawOutput"
+        if ($RawOutput -match '^([^\\/:]+):[\\/](.+)$') {
+            $drvObj = Get-PSDrive -Name $Matches[1] -ErrorAction SilentlyContinue
+            if ($drvObj -and $drvObj.Provider.Name -eq 'FileSystem' -and $drvObj.Root) {
+                $resolved = Join-Path $drvObj.Root $Matches[2]
+                $outProvider = $drvObj.Provider
+            } else {
+                Stop-Build 'PWX1005' "Output path is invalid: $RawOutput"
+            }
+        } else {
+            Stop-Build 'PWX1005' "Output path is invalid: $RawOutput"
+        }
     }
 
     if (Test-Path -LiteralPath $resolved -PathType Container -ErrorAction SilentlyContinue) {
@@ -630,7 +650,17 @@ function Resolve-ValidatedOutputPath {
         $resolved = [IO.Path]::GetFullPath($resolved)
     }
     catch {
-        Stop-Build 'PWX1005' "Output path is invalid: $RawOutput"
+        if ($RawOutput -match '^([^\\/:]+):[\\/](.+)$') {
+            $drvObj = Get-PSDrive -Name $Matches[1] -ErrorAction SilentlyContinue
+            if ($drvObj -and $drvObj.Provider.Name -eq 'FileSystem' -and $drvObj.Root) {
+                $resolved = Join-Path $drvObj.Root $Matches[2]
+                $outProvider = $drvObj.Provider
+            } else {
+                Stop-Build 'PWX1005' "Output path is invalid: $RawOutput"
+            }
+        } else {
+            Stop-Build 'PWX1005' "Output path is invalid: $RawOutput"
+        }
     }
 
     if (Test-Path -LiteralPath $resolved -PathType Container -ErrorAction SilentlyContinue) {

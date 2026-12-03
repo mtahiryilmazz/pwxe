@@ -3,7 +3,7 @@
 **Modern, ultra-fast and standalone PowerShell script to EXE build engine.**  
 *Convert PowerShell scripts into native Windows executables with zero external dependencies.*
 
-[![Latest Release](https://img.shields.io/badge/release-v2.1.0-blue.svg?style=flat-square)](https://github.com/mtahiryilmazz/pwxe/releases/latest)
+[![Latest Release](https://img.shields.io/badge/release-v2.2.0-blue.svg?style=flat-square)](https://github.com/mtahiryilmazz/pwxe/releases/latest)
 [![PowerShell Gallery: pwxe](https://img.shields.io/powershellgallery/v/pwxe.svg?style=flat-square&label=PSGallery)](https://www.powershellgallery.com/packages/pwxe)
 [![NuGet: pwxe](https://img.shields.io/nuget/v/pwxe.svg?style=flat-square&label=NuGet)](https://www.nuget.org/packages/pwxe)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg?style=flat-square)](https://github.com/mtahiryilmazz/pwxe/blob/main/LICENSE)
@@ -24,7 +24,9 @@
 - **🧠 Zero-Subprocess In-Process Hosting (v2.0.0):** Option to run scripts in-memory via direct `System.Management.Automation` Runspaces (`-HostMode InProcess` or `-InProcess`), eliminating external child `powershell.exe` process invocation.
 - **📦 Single-File Packaging:** Option to embed all PS7 runtime libraries into a single, self-contained `.exe`.
 - **🖼️ Icon & Form Integration:** Automatic PE header icon embedding + WinForms runtime icon bootstrapping.
-- **🛡️ Authenticode & UAC Control:** Automated code signing and native application manifest elevation control.
+- **📦 Multi-Asset Bundling (`v2.2.0`):** Bundle auxiliary files with `-Assets` and read them at runtime from `$env:PWX_ASSET_DIR` with automatic temp cleanup.
+- **⏱️ Execution Policies (`v2.2.0`):** Control runtime timeout (`-Timeout`, exit code `124`) and working directory (`-WorkingDirectoryPolicy`: `Caller`, `ExeDirectory`, `Temp`).
+- **🛡️ Authenticode & UAC Control:** Automated code signing (HTTPS TSA + `[SecureString]`/`PSCredential` PFX + `New-SelfSignedCodeCert`) and native application manifest elevation control.
 
 ---
 

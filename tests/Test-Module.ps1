@@ -500,7 +500,7 @@ Invoke-Check 'M-022' 'Geçersiz -Output (karakter/dizin/sürücü/boşluk/son ek
     New-Item -ItemType Directory -Force -Path $drvRoot | Out-Null
     $drvName = 'PwxTestOut'
     Remove-PSDrive -Name $drvName -Force -ErrorAction SilentlyContinue
-    New-PSDrive -Name $drvName -PSProvider FileSystem -Root $drvRoot | Out-Null
+    New-PSDrive -Name $drvName -PSProvider FileSystem -Root $drvRoot -Scope Global | Out-Null
 
     $buildScriptPath = Join-Path $root 'scripts\PwX-Build.ps1'
     $srcCopy = Join-Path $badOutDir 'src_copy.ps1'
