@@ -9,10 +9,10 @@
     <license type="expression">MIT</license>
     <projectUrl>https://github.com/mtahiryilmazz/pwxe</projectUrl>
     <readme>README.md</readme>
-    <description>pwxe - Modern, ultra-fast and standalone PowerShell script to EXE build engine (PwX Build Engine). Supports PowerShell 5.1 and PowerShell 7.4+ runtimes with zero external dependencies.</description>
-    <releaseNotes>https://github.com/mtahiryilmazz/pwxe/blob/main/CHANGELOG.md</releaseNotes>
+    <description>pwxe - Modern, ultra-fast and standalone PowerShell script to EXE build engine (PwX Build Engine). Supports PowerShell 5.1 (Subprocess &amp; InProcess SMA) and PowerShell 7.4+ (.NET 8 SDK) with zero external dependencies, multi-asset bundling ($env:PWX_ASSET_DIR), -Timeout and -WorkingDirectoryPolicy execution policies, AES-256-CBC + HMAC-SHA256 payload encryption, DPAPI machine binding, and RFC 3161 Authenticode signing (including New-SelfSignedCodeCert).</description>
+    <releaseNotes>https://github.com/mtahiryilmazz/pwxe/releases/tag/v2.2.0</releaseNotes>
     <copyright>(c) 2026 Tahir Yilmaz. All rights reserved.</copyright>
-    <tags>PowerShell EXE Build Compile WinForms Packaging CLI dotnet PSModule</tags>
+    <tags>PowerShell EXE Build Compile WinForms WPF Packaging CLI dotnet PSModule CodeSigning AES256 Assets</tags>
     <packageTypes>
       <packageType name="PowerShellModule" />
     </packageTypes>
