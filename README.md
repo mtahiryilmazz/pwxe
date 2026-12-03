@@ -3,7 +3,7 @@
 **Modern, ultra-fast and standalone PowerShell script to EXE build engine.**  
 *Convert PowerShell scripts into native Windows executables with zero external dependencies.*
 
-[![Latest Release](https://img.shields.io/badge/release-v2.0.0-blue.svg?style=flat-square)](https://github.com/mtahiryilmazz/pwxe/releases/latest)
+[![Latest Release](https://img.shields.io/badge/release-v2.1.0-blue.svg?style=flat-square)](https://github.com/mtahiryilmazz/pwxe/releases/latest)
 [![PowerShell Gallery: pwxe](https://img.shields.io/powershellgallery/v/pwxe.svg?style=flat-square&label=PSGallery)](https://www.powershellgallery.com/packages/pwxe)
 [![NuGet: pwxe](https://img.shields.io/nuget/v/pwxe.svg?style=flat-square&label=NuGet)](https://www.nuget.org/packages/pwxe)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg?style=flat-square)](https://github.com/mtahiryilmazz/pwxe/blob/main/LICENSE)
@@ -44,9 +44,9 @@ The engine supports x86/x64, administrator execution, DPI awareness, Windows com
 The PS7 build machine needs a .NET 8 SDK and an enabled NuGet source. The target machine only needs the runtime listed above.
 
 > **.NET 8 LTS Lifecycle & Transition:**  
-> .NET 8 LTS reaches official end of support on November 10, 2026. `pwxe` v2.0.0 ships with `Microsoft.PowerShell.SDK 7.4.7` and zero reported vulnerabilities. Ahead of the EOL milestone, a direct transition path to .NET 10 LTS is scheduled in the project roadmap.
+> .NET 8 LTS reaches official end of support on November 10, 2026. `pwxe` v2.1.0 ships with `Microsoft.PowerShell.SDK 7.4.7` and zero reported vulnerabilities. Ahead of the EOL milestone, a direct transition path to .NET 10 LTS is scheduled in the project roadmap.
 
-### 🛡️ Security & Features in v2.0.0
+### 🛡️ Security & Features in v2.1.0
 - **In-Process Runspace Hosting (v2.0.0):** Compile Windows PowerShell 5.1 scripts to execute within memory (`-HostMode InProcess` / `-InProcess`) without spawning child processes.
 - **Payload Protection & Encryption:** AES-256-CBC payload encryption (`-EncryptPayload`) with HMAC-SHA256 authenticated integrity tags (`PWXENC01` envelope). Prevents plaintext script exposure in binary inspection.
 - **Machine & User Binding (DPAPI):** Optional machine binding (`-BindToMachine`) encrypts the AES key via Windows Data Protection API (DPAPI), ensuring the binary executes solely on the designated build machine and user context.
@@ -125,25 +125,33 @@ Invoke-Pwxe -Source .\modern.ps1 `
 | `-Mode` | `Console` / `Gui` | `Console` | Console window visibility |
 | `-HostMode` | `Subprocess` / `InProcess` | `Subprocess` | PS51 execution host: child process (`powershell.exe`) or in-memory SMA Runspace |
 | `-InProcess` | Switch | `False` | Shorthand switch for `-HostMode InProcess` |
-| `-Runtime` | `SelfContained` / `FrameworkDependent` | `SelfContained` | PS7 runtime bundling |
+| `-Runtime` | `SelfContained` / `FrameworkDependent` | `SelfContained` | PS7 runtime bundling (alias: `-RuntimeMode`) |
+| `-Architecture` | `win-x64` / `win-x86` / `win-arm64` | `win-x64` | Target CPU architecture |
 | `-SingleFile` | Switch | `False` | Embed all dependencies into single `.exe` (PS7) |
 | `-EnableTrim` | Switch | `False` | **Experimental.** `PublishTrimmed`; requires `-Runtime SelfContained` (PowerShell uses reflection - test the output) |
-| `-EnableUpx` | Switch | `False` | **Experimental.** UPX-compress the output if `upx` is on PATH (skipped for single-file; may trigger AV false positives) |
+| `-EnableUpx` | Switch | `False` | **Experimental.** UPX-compress the output if `upx` is on PATH (incompatible with `-SingleFile`; may trigger AV false positives) |
 | `-AutoInstallPrereqs` | Switch | `False` | PS7: install a missing .NET SDK 8 (winget, or the official `dotnet-install.ps1`) and enable `nuget.org` if no NuGet source is enabled |
+| `-PsSdkVersion` | String | `7.4.7` | `Microsoft.PowerShell.SDK` NuGet package version (PS7) |
+| `-Framework` | String | `net8.0` | Target .NET framework moniker (PS7) |
 
 > **PS7 output modes:** `SelfContained` (default) runs on any Windows machine without extra installs. `FrameworkDependent` is much smaller but needs the **.NET 8 Runtime** (GUI apps: **Windows Desktop Runtime 8**) on the target machine - `pwsh` is *not* required, the PowerShell engine ships inside the output. See [PS7-build-modes.md](https://github.com/mtahiryilmazz/pwxe/blob/main/docs/PS7-build-modes.md).
 
 | `-Icon` | String | `$null` | Application `.ico` file path |
-| `-Title` | String | File name | Product name and description |
+| `-Title` | String | Output base name | Assembly product name (alias: `-ProductName`) |
+| `-Description` | String | `$null` | Assembly file description |
 | `-CompanyName` | String | `$null` | Company/Publisher name |
 | `-FileVersion` | String | `1.0.0.0` | Assembly file version |
+| `-ProductVersion` | String | `FileVersion` | Assembly informational/product version |
 | `-ExecutionLevel` | String | `asInvoker` | Manifest execution level (`asInvoker`, `requireAdministrator`, `highestAvailable`) |
 | `-EncryptPayload` | Switch | `False` | Encrypt embedded script using AES-256-CBC and HMAC-SHA256 (`PWXENC01`) to prevent plaintext extraction |
 | `-BindToMachine` | Switch | `False` | Lock decryption key to the current machine and user context via Windows DPAPI |
 | `-CertificateThumbprint` | String | `$null` | SHA1 certificate thumbprint from Windows Cert store for signing |
 | `-CertificateFile` | String | `$null` | Path to `.pfx` or certificate file for signing |
-| `-CertificatePassword` | String | `$null` | Password for `-CertificateFile` |
-| `-TimestampServer` | String | Digicert URL | RFC 3161 timestamp server URL (default: Digicert) |
+| `-CertificatePassword` | `SecureString` / `PSCredential` / `String` | `$null` | Password for `-CertificateFile` (prefer `[SecureString]` or `[PSCredential]`) |
+| `-TimestampServer` | String | `https://timestamp.digicert.com` | RFC 3161 timestamp server URL (`''` disables timestamping) |
+| `-LogPath` | String | Auto (`%LOCALAPPDATA%\pwxe\logs`) | Build log file output path |
+| `-KeepTemp` | Switch | `False` | Preserve temporary build directory for diagnostics |
+| `-TestHooks` | Switch | `False` | Enable `PWX_TESTHOOKS` (`PWX_ERROR_LOG`) test diagnostics in compiled host |
 | `-Force` | Switch | `False` | Overwrite existing output |
 
 ---
@@ -160,9 +168,11 @@ If you prefer a modern, full-featured desktop GUI with built-in online icon sear
 
 | Suite | Command | Covers |
 | :--- | :--- | :--- |
-| Module | `powershell.exe -ExecutionPolicy Bypass -File .\tests\Test-Module.ps1` | Manifest, exports, `Invoke-Pwxe` PS51 + PS7 end-to-end |
+| Module | `powershell.exe -ExecutionPolicy Bypass -File .\tests\Test-Module.ps1` | Manifest, exports, parameter parity, pre-build diagnostics, code signing |
+| In-Process | `powershell.exe -ExecutionPolicy Bypass -File .\tests\Test-InProcessMode.ps1` | PS51 `InProcess` runspace, streaming, UI streams, `PWX_GUI` prompt guards |
+| Encryption | `powershell.exe -ExecutionPolicy Bypass -File .\tests\Test-PayloadEncryption.ps1` | AES-256-CBC + HMAC-SHA256 + PS51/PS7 DPAPI machine binding |
 | GUI host logic | `pwsh .\tests\Test-GuiHostLogic.ps1` | PS7 GUI host exit codes & argument binding |
-| Smoke | `powershell.exe -ExecutionPolicy Bypass -File .\tests\Run-Smoke.ps1 [-SingleFile]` | PS51, PS7 console, PS7 GUI executables |
+| Smoke | `powershell.exe -ExecutionPolicy Bypass -File .\tests\Run-Smoke.ps1 [-SingleFile]` | PS51, PS51 InProcess, PS7 console, PS7 GUI executables |
 
 All suites run on every push via GitHub Actions as separate checks.
 

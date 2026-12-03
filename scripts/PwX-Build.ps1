@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   PwX Build Engine - Standalone .ps1 -> .exe converter (CLI).
@@ -15,13 +15,13 @@
 param(
     [Parameter(Mandatory)][string]$Source,
     [string]$Output,
-    [ValidateSet('PS51', 'PS7')][string]$Target = 'PS7',
+    [ValidateSet('PS51', 'PS7')][string]$Target = 'PS51',
     [ValidateSet('Console', 'Gui')][string]$Mode = 'Console',
-    [ValidateSet('SelfContained', 'FrameworkDependent')][string]$RuntimeMode = 'SelfContained',
+    [Alias('Runtime')][ValidateSet('SelfContained', 'FrameworkDependent')][string]$RuntimeMode = 'SelfContained',
     [ValidateSet('win-x86', 'win-x64', 'win-arm64')][string]$Architecture = 'win-x64',
     [switch]$SingleFile,
     [string]$Icon,
-    [string]$ProductName,
+    [Alias('Title')][string]$ProductName,
     [string]$CompanyName,
     [string]$Description,
     [string]$FileVersion = '1.0.0.0',
@@ -39,8 +39,8 @@ param(
     [ValidateSet('asInvoker', 'requireAdministrator', 'highestAvailable')][string]$ExecutionLevel = 'asInvoker',
     [string]$CertificateThumbprint,
     [string]$CertificateFile,
-    [string]$CertificatePassword,
-    [string]$TimestampServer = 'http://timestamp.digicert.com',
+    [object]$CertificatePassword,
+    [string]$TimestampServer = 'https://timestamp.digicert.com',
     [bool]$Utf8 = $true,
     [bool]$Unicode = $false,
     [bool]$Dpi = $false,
@@ -51,7 +51,10 @@ param(
     [switch]$EncryptPayload,
     [switch]$BindToMachine,
     [ValidateSet('Subprocess', 'InProcess')][string]$HostMode = 'Subprocess',
-    [switch]$InProcess
+    [switch]$InProcess,
+    [Alias('AssetPath', 'AssetPaths')][string[]]$Assets,
+    [int]$Timeout = 0,
+    [ValidateSet('Inherit', 'ExecutableDirectory', 'ScriptDirectory', 'AssetDirectory')][string]$WorkingDirectoryPolicy = 'Inherit'
 )
 
 Set-StrictMode -Version 2.0
@@ -63,235 +66,7 @@ $script:EnvSaved = $null
 $script:Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $script:Utf8Bom   = New-Object System.Text.UTF8Encoding($true)
 
-# ---------------------------------------------------------------- Helpers
-function Write-Log {
-    param([string]$Msg, [ValidateSet('Info', 'Warning', 'Error', 'Debug')][string]$Level = 'Info')
-    $line = '[{0:HH:mm:ss}] [{1}] {2}' -f (Get-Date), $Level.ToUpperInvariant(), $Msg
-    if ($script:LogFile) { [IO.File]::AppendAllText($script:LogFile, $line + [Environment]::NewLine, $script:Utf8NoBom) }
-    switch ($Level) {
-        'Info'    { Write-Host $line }
-        'Warning' { Write-Host $line -ForegroundColor Yellow }
-        'Error'   { Write-Host $line -ForegroundColor Red }
-        'Debug'   { }   # Log file only
-    }
-}
-function Add-Diag {
-    param([string]$Severity, [string]$Code, [string]$Message, [int]$Line = 0, [int]$Column = 0)
-    $script:Diags.Add([pscustomobject]@{ Severity = $Severity; Code = $Code; Message = $Message; SourcePath = $script:SrcPath; Line = $Line; Column = $Column })
-    $loc = if ($Line -gt 0) { " (line $Line, col $Column)" } else { '' }
-    Write-Log "$Code $Message$loc" $Severity
-}
-function Stop-Build { param([string]$Code, [string]$Message, [int]$Line = 0, [int]$Column = 0)
-    Add-Diag 'Error' $Code $Message $Line $Column
-    throw 'PWX_BUILD_FAILED'
-}
-function Invoke-Native {
-    param([string]$File, [string[]]$Arguments, [string]$WorkDir)
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    Push-Location -LiteralPath $WorkDir
-    try {
-        & $File @Arguments 2>&1 | ForEach-Object { Write-Log ([string]$_) 'Debug' }
-        $code = $LASTEXITCODE
-    }
-    finally { Pop-Location; $ErrorActionPreference = $old }
-    return $code
-}
-function Get-ScriptText {
-    param([string]$Path)
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    $start = 0
-    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $start = 3 }
-    try {
-        $strict = New-Object System.Text.UTF8Encoding($false, $true)
-        return $strict.GetString($bytes, $start, $bytes.Length - $start)
-    }
-    catch {
-        Add-Diag 'Warning' 'PWX2001' 'Source is not valid UTF-8; reading as fallback encoding. Saving source with UTF-8 BOM is recommended.'
-        try { $enc = [Text.Encoding]::GetEncoding(1252) } catch { $enc = [Text.Encoding]::Default }
-        return $enc.GetString($bytes)
-    }
-}
-function ConvertTo-CsLiteral { param([string]$s) if ($null -eq $s) { $s = '' }; ($s -replace '\\', '\\' -replace '"', '\"' -replace "[\r\n]+", ' ') }
-function ConvertTo-XmlText   { param([string]$s) [Security.SecurityElement]::Escape($s) }
-
-function New-AppManifest {
-    param([string]$Path, [string]$ExecutionLevel = 'asInvoker', [bool]$DpiAware = $false, [bool]$OsSupport = $false, [bool]$LongPathAware = $false)
-    $windows = if ($DpiAware -or $LongPathAware) {
-        $dpiNode = if ($DpiAware) { '<dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware><dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>' } else { '' }
-        $longNode = if ($LongPathAware) { '<longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>' } else { '' }
-        '<application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>' + $dpiNode + $longNode + '</windowsSettings></application>'
-    } else { '' }
-    $compat = if ($OsSupport) { '<compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/><supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/></application></compatibility>' } else { '' }
-    $xml = '<?xml version="1.0" encoding="utf-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="PwXApp" type="win32"/><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="{0}" uiAccess="false" /></requestedPrivileges></security></trustInfo>{1}{2}</assembly>' -f $ExecutionLevel, $windows, $compat
-    [IO.File]::WriteAllText($Path, $xml, $script:Utf8NoBom)
-}
-function New-AppConfig {
-    param([string]$Path)
-    $xml = '<?xml version="1.0" encoding="utf-8"?><configuration><startup useLegacyV2RuntimeActivationPolicy="true"><supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.0"/></startup></configuration>'
-    [IO.File]::WriteAllText($Path, $xml, $script:Utf8NoBom)
-}
-
-function Invoke-CodeSign {
-    param(
-        [string]$TargetExe,
-        [string]$Thumbprint,
-        [string]$CertFile,
-        [string]$CertPassword,
-        [string]$Timestamp
-    )
-    if (-not $Thumbprint -and -not $CertFile) { return }
-
-    Write-Log 'Signing executable...'
-    $cert = $null
-    $cleanThumb = $null
-    if ($Thumbprint) {
-        $cleanThumb = ($Thumbprint -replace '\s+', '').ToUpperInvariant()
-        $cert = Get-ChildItem -Path Cert:\CurrentUser\My, Cert:\LocalMachine\My -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.Thumbprint -eq $cleanThumb } | Select-Object -First 1
-        if (-not $cert) {
-            Stop-Build 'PWX5001' "Code signing certificate with thumbprint '$Thumbprint' not found in Cert:\CurrentUser\My or Cert:\LocalMachine\My."
-        }
-    }
-    elseif ($CertFile) {
-        $fullCertPath = (Resolve-Path -LiteralPath $CertFile -ErrorAction SilentlyContinue).Path
-        if (-not $fullCertPath -or -not (Test-Path -LiteralPath $fullCertPath)) {
-            Stop-Build 'PWX5001' "Code signing certificate file not found: $CertFile"
-        }
-        try {
-            if ($CertPassword) {
-                $secPass = if ($CertPassword -is [System.Security.SecureString]) { $CertPassword } else { ConvertTo-SecureString $CertPassword -AsPlainText -Force }
-                $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($fullCertPath, $secPass, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
-            } else {
-                $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($fullCertPath)
-            }
-        }
-        catch {
-            Stop-Build 'PWX5001' "Failed to load certificate from $CertFile : $($_.Exception.Message)"
-        }
-    }
-
-    # 1. Try signtool.exe if available (best RFC 3161 timestamping)
-    $signtool = $null
-    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
-    if ($cmd) { $signtool = $cmd.Source }
-    else {
-        $kitsBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
-        if (Test-Path -LiteralPath $kitsBin) {
-            $cands = @(Get-ChildItem -LiteralPath $kitsBin -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'x64' })
-            if ($cands.Count -gt 0) { $signtool = $cands[0].FullName }
-        }
-    }
-
-    $signed = $false
-    if ($signtool) {
-        Write-Log "Using signtool: $signtool" 'Debug'
-        $stArgs = New-Object System.Collections.Generic.List[string]
-        $stArgs.Add('sign'); $stArgs.Add('/fd'); $stArgs.Add('SHA256')
-        if ($Timestamp) {
-            $stArgs.Add('/tr'); $stArgs.Add($Timestamp); $stArgs.Add('/td'); $stArgs.Add('SHA256')
-        }
-        if ($cleanThumb) {
-            $stArgs.Add('/sha1'); $stArgs.Add($cleanThumb)
-        }
-        elseif ($CertFile) {
-            $stArgs.Add('/f'); $stArgs.Add($fullCertPath)
-            if ($CertPassword) { $stArgs.Add('/p'); $stArgs.Add($CertPassword) }
-        }
-        $stArgs.Add($TargetExe)
-        $code = Invoke-Native $signtool $stArgs.ToArray() (Split-Path -Parent $TargetExe)
-        if ($code -eq 0) {
-            $signed = $true
-            Write-Log 'Binary successfully signed with signtool.'
-        }
-        else {
-            Write-Log "signtool failed (exit code $code), attempting fallback to Set-AuthenticodeSignature..." 'Warning'
-        }
-    }
-
-    if (-not $signed) {
-        try {
-            $signArgs = @{
-                FilePath      = $TargetExe
-                Certificate   = $cert
-                HashAlgorithm = 'SHA256'
-            }
-            if ($Timestamp) { $signArgs.TimestampServer = $Timestamp }
-            $sigResult = Set-AuthenticodeSignature @signArgs
-            if ($sigResult.Status -eq 'Valid' -or $sigResult.Status -eq 'UnknownError') {
-                Write-Log "Binary signed with Set-AuthenticodeSignature (Status: $($sigResult.Status))."
-            }
-            else {
-                Write-Log "Set-AuthenticodeSignature returned status: $($sigResult.Status) - $($sigResult.StatusMessage)" 'Warning'
-            }
-        }
-        catch {
-            Stop-Build 'PWX5001' "Code signing failed: $($_.Exception.Message)"
-        }
-    }
-}
-
-# ---------------------------------------------------------------- Payload Protection (v1.8.0)
-function Protect-PwXPayload {
-    param(
-        [byte[]]$PlainBytes,
-        [switch]$BindMachine
-    )
-
-    # Magic Header: PWXENC01 (8 bytes)
-    $magic = [System.Text.Encoding]::ASCII.GetBytes("PWXENC01")
-    $flag = if ($BindMachine) { [byte]1 } else { [byte]0 }
-
-    # Generate 256-bit Key and 128-bit IV
-    $aes = [System.Security.Cryptography.Aes]::Create()
-    $aes.KeySize = 256
-    $aes.Mode = [System.Security.Cryptography.CipherMode]::CBC
-    $aes.Padding = [System.Security.Cryptography.PaddingMode]::PKCS7
-    $aes.GenerateKey()
-    $aes.GenerateIV()
-
-    # Encrypt Payload
-    $encryptor = $aes.CreateEncryptor()
-    $cipherBytes = $encryptor.TransformFinalBlock($PlainBytes, 0, $PlainBytes.Length)
-
-    # Key Protection: If BindMachine, protect key via Windows DPAPI (CurrentUser)
-    $keyBytes = $aes.Key
-    if ($BindMachine) {
-        $entropy = [System.Text.Encoding]::UTF8.GetBytes("PwX-Machine-Binding-Entropy-v1.8.0")
-        $keyBytes = [System.Security.Cryptography.ProtectedData]::Protect(
-            $keyBytes,
-            $entropy,
-            [System.Security.Cryptography.DataProtectionScope]::CurrentUser
-        )
-    }
-
-    # HMAC-SHA256 over (Flag + IV + KeyBlob + CipherText) using raw AES key
-    $hmac = New-Object System.Security.Cryptography.HMACSHA256 (,$aes.Key)
-    $msHmac = New-Object System.IO.MemoryStream
-    $msHmac.WriteByte($flag)
-    $msHmac.Write($aes.IV, 0, $aes.IV.Length)
-    $msHmac.Write($keyBytes, 0, $keyBytes.Length)
-    $msHmac.Write($cipherBytes, 0, $cipherBytes.Length)
-    $tag = $hmac.ComputeHash($msHmac.ToArray())
-
-    # Build Final Package:
-    # [Magic: 8B][Flag: 1B][IV: 16B][KeyLen: 2B (ushort, LittleEndian)][KeyBlob: NB][Tag: 32B][CipherLen: 4B (int, LittleEndian)][CipherBytes]
-    $outMs = New-Object System.IO.MemoryStream
-    $outMs.Write($magic, 0, $magic.Length)
-    $outMs.WriteByte($flag)
-    $outMs.Write($aes.IV, 0, $aes.IV.Length)
-
-    $keyLenBytes = [System.BitConverter]::GetBytes([uint16]$keyBytes.Length)
-    $outMs.Write($keyLenBytes, 0, $keyLenBytes.Length)
-    $outMs.Write($keyBytes, 0, $keyBytes.Length)
-
-    $outMs.Write($tag, 0, $tag.Length)
-
-    $cipherLenBytes = [System.BitConverter]::GetBytes([int]$cipherBytes.Length)
-    $outMs.Write($cipherLenBytes, 0, $cipherLenBytes.Length)
-    $outMs.Write($cipherBytes, 0, $cipherBytes.Length)
-
-    return $outMs.ToArray()
-}
+. (Join-Path $PSScriptRoot 'PwX-Helpers.ps1')
 
 # ---------------------------------------------------------------- PS7 prerequisites
 function Invoke-NativeLines {
@@ -397,12 +172,12 @@ function Repair-NuGetSources {
 # ---------------------------------------------------------------- Main build pipeline
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $workDir = $null
-$result = [ordered]@{ Success = $false; OutputPath = $null; Target = $Target; Duration = $null; OutputSize = 0; LogPath = $null; Diagnostics = $script:Diags }
+$result = [ordered]@{ Success = $false; OutputPath = $null; Target = $Target; Mode = $Mode; Signed = $false; Timestamped = $false; Duration = $null; OutputSize = 0; LogPath = $null; Diagnostics = $script:Diags }
 $script:SrcPath = $Source
 
 try {
     # Logging setup: use repo artifacts/logs in development, or %LOCALAPPDATA%/pwxe/logs in installed environments
-    if (-not $LogPath) {
+    if (-not $LogPath -or [string]::IsNullOrWhiteSpace($LogPath)) {
         $devGit = Join-Path $script:Root '.git'
         if (Test-Path -LiteralPath $devGit) {
             $LogPath = Join-Path $script:Root ('artifacts\logs\build-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
@@ -415,6 +190,14 @@ try {
             $LogPath = Join-Path $baseLogDir ('build-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
         }
     }
+    else {
+        try {
+            $LogPath = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogPath)
+        }
+        catch {
+            Write-Verbose "Could not resolve LogPath '$LogPath': $($_.Exception.Message)"
+        }
+    }
     try {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogPath) | Out-Null
     } catch {
@@ -425,16 +208,45 @@ try {
     $result.LogPath = $LogPath
     Write-Log "PwX Build Engine starting. Target=$Target Mode=$Mode Runtime=$RuntimeMode"
 
+    # 0) Parameter combination validation (fail fast before touching output paths)
+    if ($BindToMachine -and -not $EncryptPayload) {
+        Stop-Build 'PWX1010' '-BindToMachine requires -EncryptPayload.'
+    }
+    if ($Target -eq 'PS7' -and ($InProcess -or $HostMode -eq 'InProcess')) {
+        Stop-Build 'PWX1011' '-InProcess and -HostMode InProcess are only supported with -Target PS51.'
+    }
+    if ($Target -eq 'PS51') {
+        $badPs51 = New-Object System.Collections.Generic.List[string]
+        if ($SingleFile) { $badPs51.Add('-SingleFile') }
+        if ($EnableTrim) { $badPs51.Add('-EnableTrim') }
+        if ($EnableUpx) { $badPs51.Add('-EnableUpx') }
+        if ($RuntimeMode -eq 'FrameworkDependent') { $badPs51.Add('-RuntimeMode FrameworkDependent') }
+        if ($badPs51.Count -gt 0) {
+            Stop-Build 'PWX1012' ("Option(s) only supported with -Target PS7: " + ($badPs51 -join ', ') + '.')
+        }
+    }
+    if ($EnableTrim -and $RuntimeMode -ne 'SelfContained') {
+        Stop-Build 'PWX3007' '-EnableTrim can only be used with -RuntimeMode SelfContained. Note: Trimming is experimental for PowerShell SDK.'
+    }
+    if ($EnableUpx -and $SingleFile) {
+        Stop-Build 'PWX1013' '-EnableUpx cannot be used with -SingleFile (UPX corrupts .NET single-file bundles).'
+    }
+    if ($Timeout -lt 0) {
+        Stop-Build 'PWX1015' "Timeout cannot be negative ($Timeout)."
+    }
+    $hasAssets = ($null -ne $Assets -and $Assets.Count -gt 0)
+    if ($WorkingDirectoryPolicy -eq 'AssetDirectory' -and -not $hasAssets) {
+        Stop-Build 'PWX1016' '-WorkingDirectoryPolicy AssetDirectory requires -Assets to be specified.'
+    }
+
     # 1) Source validation
-    if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) { Stop-Build 'PWX1001' "Source file not found: $Source" }
+    if ([string]::IsNullOrWhiteSpace($Source) -or -not (Test-Path -LiteralPath $Source -PathType Leaf -ErrorAction SilentlyContinue)) { Stop-Build 'PWX1001' "Source file not found: $Source" }
     $src = (Resolve-Path -LiteralPath $Source).ProviderPath
     $script:SrcPath = $src
     if ([IO.Path]::GetExtension($src) -ne '.ps1') { Add-Diag 'Warning' 'PWX1002' 'Source file extension is not .ps1.' }
 
     # 2) Output path resolution
-    if (-not $Output) { $Output = [IO.Path]::ChangeExtension($src, '.exe') }
-    if (-not [IO.Path]::GetExtension($Output)) { $Output += '.exe' }
-    $Output = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($Output)) { $Output } else { Join-Path (Get-Location).ProviderPath $Output }))
+    $Output = Resolve-ValidatedOutputPath -RawOutput $Output -OutputProvided ($PSBoundParameters.ContainsKey('Output')) -ResolvedSource $src -CallerSessionState $PSCmdlet.SessionState
     if ($Output -ieq $src) { Stop-Build 'PWX1004' 'Output path cannot be identical to source file.' }
     $outDir = Split-Path -Parent $Output
     try {
@@ -452,10 +264,15 @@ try {
     if (-not $ProductName) { $ProductName = $baseName }
     $iconFull = $null
     if ($Icon) {
-        if (-not (Test-Path -LiteralPath $Icon -PathType Leaf)) { Stop-Build 'PWX1008' "Icon file not found: $Icon" }
+        if ([string]::IsNullOrWhiteSpace($Icon) -or -not (Test-Path -LiteralPath $Icon -PathType Leaf -ErrorAction SilentlyContinue)) { Stop-Build 'PWX1008' "Icon file not found: $Icon" }
         $iconFull = (Resolve-Path -LiteralPath $Icon).ProviderPath
         $hdr = [IO.File]::ReadAllBytes($iconFull)
         if ($hdr.Length -lt 6 -or $hdr[0] -ne 0 -or $hdr[1] -ne 0 -or $hdr[2] -ne 1 -or $hdr[3] -ne 0) { Stop-Build 'PWX1009' 'Icon file is not a valid .ico file.' }
+    }
+
+    # 3b) Asset pre-build validation (fail fast before touching output destinations)
+    if ($hasAssets) {
+        $null = Test-PwXAssetInputs -Assets $Assets -CallerSessionState $PSCmdlet.SessionState
     }
 
     # 4) Syntax parsing (WITHOUT EXECUTING)
@@ -503,13 +320,32 @@ try {
         Write-Log "Payload encrypted with AES-256-CBC + HMAC-SHA256 (BindToMachine=$BindToMachine, Size=$($encryptedBytes.Length) bytes)."
     }
 
+    # 7b) Assets: archive and optionally encrypt
+    $assetResourcePath = $null
+    $assetResourceName = $null
+    if ($hasAssets) {
+        $assetsZipPath = Join-Path $workDir 'PwX.assets.zip'
+        $archiveInfo = New-PwXAssetArchive -Assets $Assets -DestinationZipPath $assetsZipPath -CallerSessionState $PSCmdlet.SessionState
+        if ($EncryptPayload) {
+            $zipBytes = [IO.File]::ReadAllBytes($assetsZipPath)
+            $assetsEncPath = Join-Path $workDir 'PwX.assets.enc'
+            $encAssetBytes = Protect-PwXPayload -PlainBytes $zipBytes -BindMachine:$BindToMachine
+            [IO.File]::WriteAllBytes($assetsEncPath, $encAssetBytes)
+            $assetResourcePath = $assetsEncPath
+            $assetResourceName = 'PwX.assets.enc'
+            Write-Log "Assets archived ($($archiveInfo.EntryCount) entries) and encrypted (BindToMachine=$BindToMachine, Size=$($encAssetBytes.Length) bytes)."
+        }
+        else {
+            $assetResourcePath = $assetsZipPath
+            $assetResourceName = 'PwX.assets.zip'
+            Write-Log "Assets archived ($($archiveInfo.EntryCount) entries, Size=$((Get-Item -LiteralPath $assetsZipPath).Length) bytes)."
+        }
+    }
+
     $gui = ($Mode -eq 'Gui')
 
     if ($Target -eq 'PS7') {
         # ------------------------------------------------ PowerShell 7 backend
-        if ($EnableTrim -and $RuntimeMode -ne 'SelfContained') {
-            Stop-Build 'PWX3007' '-EnableTrim can only be used with -RuntimeMode SelfContained. Note: Trimming is experimental for PowerShell SDK.'
-        }
         if ($RuntimeMode -eq 'FrameworkDependent') {
             $needs = if ($Mode -eq 'Gui') { '.NET 8 Desktop Runtime (Microsoft.WindowsDesktop.App 8.x)' } else { '.NET 8 Runtime (Microsoft.NETCore.App 8.x)' }
             Write-Log "WARNING: FrameworkDependent output requires $needs on target machine. pwsh is not required; PowerShell engine is included." 'Warning'
@@ -545,6 +381,10 @@ try {
         $lines.Add('<PwxGui>' + $gui.ToString().ToLowerInvariant() + '</PwxGui>')
         $lines.Add('<PwxUtf8>' + (($Utf8 -or $Unicode).ToString().ToLowerInvariant()) + '</PwxUtf8>')
         $lines.Add('<PwxNoOutput>' + $NoOutput.ToString().ToLowerInvariant() + '</PwxNoOutput>')
+        $lines.Add('<PwxTimeoutSeconds>' + $Timeout + '</PwxTimeoutSeconds>')
+        $lines.Add('<PwxWorkingDirectoryPolicy>' + (ConvertTo-XmlText $WorkingDirectoryPolicy) + '</PwxWorkingDirectoryPolicy>')
+        $lines.Add('<PwxHasAssets>' + ($hasAssets.ToString().ToLowerInvariant()) + '</PwxHasAssets>')
+        if ($hasAssets -and $assetResourcePath) { $lines.Add('<PwxAssets>' + (ConvertTo-XmlText $assetResourcePath) + '</PwxAssets>') }
         $lines.Add('<PwxSelfContained>' + ($RuntimeMode -eq 'SelfContained').ToString().ToLowerInvariant() + '</PwxSelfContained>')
         $lines.Add('<PwxFramework>' + (ConvertTo-XmlText $Framework) + '</PwxFramework>')
         $lines.Add('<PwxPsSdkVersion>' + (ConvertTo-XmlText $PsSdkVersion) + '</PwxPsSdkVersion>')
@@ -614,7 +454,6 @@ try {
         if ($EnableUpx) {
             $upx = Get-Command upx -ErrorAction SilentlyContinue
             if (-not $upx) { Write-Log 'UPX not found; compression skipped.' 'Warning' }
-            elseif ($SingleFile) { Write-Log 'UPX skipped: single-file packages may become corrupted with UPX.' 'Warning' }
             else {
                 $exeToCompress = Join-Path $distDir ($baseName + '.exe')
                 Write-Log "Applying UPX compression: $exeToCompress"
@@ -642,6 +481,7 @@ using System.Reflection;
 [assembly: AssemblyVersion("$FileVersion")]
 [assembly: AssemblyFileVersion("$FileVersion")]
 [assembly: AssemblyInformationalVersion("$(ConvertTo-CsLiteral $ProductVersion)")]
+namespace PwX { internal static class PwxPolicy { internal const int TimeoutSeconds = $Timeout; internal const string WorkingDirectoryPolicy = "$(ConvertTo-CsLiteral $WorkingDirectoryPolicy)"; } }
 "@
         [IO.File]::WriteAllText((Join-Path $workDir 'AssemblyInfo.cs'), $asmInfo, $script:Utf8Bom)
 
@@ -652,6 +492,7 @@ using System.Reflection;
         if ($Utf8 -or $Unicode) { $rsp.Add('/utf8output'); $rsp.Add('/define:PWX_UTF8_OUTPUT') }
         if ($NoOutput) { $rsp.Add('/define:PWX_NO_OUTPUT') }
         if ($gui) { $rsp.Add('/define:PWX_GUI') }
+        if ($TestHooks) { $rsp.Add('/define:PWX_TESTHOOKS') }
         if ($EncryptPayload) {
             $rsp.Add('/define:PWX_ENCRYPTED_PAYLOAD')
             $rsp.Add('/r:System.Security.dll')
@@ -674,6 +515,12 @@ using System.Reflection;
             $rsp.Add('/r:"' + $smaDll + '"')
             Write-Log 'Configured PS51 In-Process Host (zero subprocess mode via SMA runspace).'
         }
+        if ($hasAssets) {
+            $rsp.Add('/define:PWX_HAS_ASSETS')
+            $rsp.Add('/r:System.IO.Compression.dll')
+            $rsp.Add('/r:System.IO.Compression.FileSystem.dll')
+            $rsp.Add("/resource:$assetResourceName,$assetResourceName")
+        }
         $rsp.Add('/out:out.exe')
         if ($iconFull) { Copy-Item -LiteralPath $iconFull -Destination (Join-Path $workDir 'icon.ico'); $rsp.Add('/win32icon:icon.ico') }
         if ($manifest) { $rsp.Add('/win32manifest:app.manifest') }
@@ -695,7 +542,11 @@ using System.Reflection;
 
     # 9) Optional Authenticode code signing
     if ($CertificateThumbprint -or $CertificateFile) {
-        Invoke-CodeSign $finalExe $CertificateThumbprint $CertificateFile $CertificatePassword $TimestampServer
+        $signOutcome = Invoke-CodeSign $finalExe $CertificateThumbprint $CertificateFile $CertificatePassword $TimestampServer
+        if ($signOutcome) {
+            $result.Signed = [bool]$signOutcome.Signed
+            $result.Timestamped = [bool]$signOutcome.Timestamped
+        }
     }
 
     $result.Success = $true

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS  PS7 GUI host mantığı birim testi (Windows gerektirmez; PowerShell 7 yeterli).
 .DESCRIPTION
   src\PwX.BuildHost.PS7\Program.cs (PWX_GUI tanımıyla) ve ScriptArguments.cs dosyalarını Add-Type ile
@@ -53,6 +53,14 @@ try {
     T 'throw -> 1 + günlük'             'gui-edge.ps1' @('-Throw') 1 'boom'
     T 'geçersiz tür -> 1 + günlük'      'hello.ps1'    @('-Code', 'abc') 1 'Int32'
     T 'bilinmeyen param -> $args'       'hello.ps1'    @('-Nope', 'x') 0
+
+    $promptPs1 = Join-Path $tmp 'prompt-check.ps1'
+    Set-Content -LiteralPath $promptPs1 -Value "Read-Host 'Name'" -Encoding UTF8
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    $env:PWX_ERROR_LOG = $log
+    try { $promptGot = $run.Invoke($null, @([string]$promptPs1, [string[]]@())) } finally { Remove-Item Env:\PWX_ERROR_LOG -ErrorAction SilentlyContinue }
+    $promptLog = if (Test-Path $log) { (Get-Content $log -Raw).Trim() } else { '' }
+    $rows.Add([pscustomobject]@{ Test = 'Read-Host -> 1 + NotSupported'; Expected = 1; Got = $promptGot; Result = $(if (($promptGot -eq 1) -and ($promptLog -match 'desteklenmez|not supported|NotSupportedException')) { 'PASS' } else { 'FAIL' }); Detail = $promptLog })
 
     Write-Host ("Toplam test: {0}" -f $rows.Count)
     ($rows | Format-Table -AutoSize | Out-String -Width 200).TrimEnd() | Write-Host

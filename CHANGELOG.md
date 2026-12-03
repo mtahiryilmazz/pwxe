@@ -8,6 +8,21 @@ Project: pwxe — Standalone PowerShell to EXE Build Engine
 
 ---
 
+## [2.2.0] - 2026-12-03
+### Added
+- Multi-asset bundling (`-Assets`) exposing runtime assets via `$env:PWX_ASSET_DIR` with automatic temp cleanup.
+- Execution policies: `-Timeout` (seconds, exits `124` on timeout) and `-WorkingDirectoryPolicy` (`Caller`, `ExeDirectory`, `Temp`).
+- `New-SelfSignedCodeCert` exported cmdlet for 1-click local code signing certificate generation.
+
+## [2.1.0] — 2026-11-30
+
+### Fixed
+- **Module ↔ Engine Contract Parity (`Invoke-Pwxe` ↔ `PwX-Build.ps1`):** Aligned `-Target` default to `'PS51'` in `PwX-Build.ps1`, added `-PsSdkVersion`, `-Framework`, `-LogPath`, `-KeepTemp`, and `-TestHooks` to `Invoke-Pwxe`, added `[Alias('RuntimeMode')]` and `[Alias('ProductName')]`, removed the hardcoded `$ProductVersion = '1.0.0.0'` default so `PwX-Build.ps1` falls back to `$FileVersion`, forwarded `-SingleFile`, `-EnableTrim`, `-EnableUpx`, `-AutoInstallPrereqs`, and `-RuntimeMode` unconditionally for pre-build validation, and populated `Mode`, `Signed`, and `Timestamped` on the build result object.
+- **Pre-Build Parameter Validation:** Added fail-fast pre-build diagnostics in `PwX-Build.ps1` for incompatible combinations (`PWX1010` `-BindToMachine` without `-EncryptPayload`, `PWX1011` `-InProcess`/`-HostMode InProcess` with `-Target PS7`, `PWX1012` PS7-only options with `-Target PS51`, `PWX3007` `-EnableTrim` without `SelfContained`, and `PWX1013` `-EnableUpx` with `-SingleFile`).
+- **PS 5.1 DPAPI Protection & UTF-8 BOM:** Loaded `System.Security` via `Add-Type` inside `Protect-PwXPayload` before `[System.Security.Cryptography.ProtectedData]::Protect` (fixing PS 5.1 `-BindToMachine`) and normalized all `.ps1`/`.psm1`/`.psd1` files under `pwxe/` to UTF-8 with BOM.
+- **PS 5.1 `InProcess` Host Hardening (`Stub.cs` & `PwX-Build.ps1`):** Set `InitialSessionState.ExecutionPolicy = Bypass`, added live stdout/stderr streaming via `PSDataCollection<PSObject>` + `DataAdded` synchronized by `PwxInProcessUI.ConsoleLock`, added safe console color/verbose/debug/progress handling and `PWX_GUI`/`PWX_NO_OUTPUT` suppression, rejected interactive prompts with `NotSupportedException` in `PWX_GUI`, reported `ps.Streams.Error[0]` via `Fatal` in `PWX_GUI`, aligned `finally` console code page restoration, and enabled `/define:PWX_TESTHOOKS` + `PWX_ERROR_LOG` under `#if DEBUG || PWX_TESTHOOKS`.
+- **Authenticode Signing Hardening (`Invoke-CodeSign`):** Switched `-TimestampServer` default to `'https://timestamp.digicert.com'`, added `[object]` support (`[SecureString]`/`[PSCredential]`/`[string]`) for `-CertificatePassword`, eliminated plaintext `/p` CLI arguments by using ephemeral `Cert:\CurrentUser\My` store import + `signtool /sha1` cleaned up in `finally`, and added pre-sign checks for `HasPrivateKey`, certificate validity period, and Code Signing EKU (`1.3.6.1.5.5.7.3.3`).
+
 ## [2.0.0] — 2026-10-27
 
 ### Added
@@ -30,7 +45,7 @@ Project: pwxe — Standalone PowerShell to EXE Build Engine
   - Eliminates process creation overhead and hides execution from external process monitors.
   - High-fidelity parameter binding via AST parser (`ScriptArguments.Apply`), full exit code propagation (`exit N`), Unicode/Turkish character fidelity, and complete AES-256 encrypted payload compatibility.
   - Backward compatibility guaranteed: defaults to proven `Subprocess` launcher mode.
-- **Automated Verification:** Added `tests/Test-InProcessMode.ps1` (6/6 tests PASS) and updated `tests/Run-Smoke.ps1` (25/25 tests PASS). Added `tests/Test-InProcessHybrid.ps1` (20/20 critical cmdlets PASS).
+- **Automated Verification:** Added `tests/Test-InProcessMode.ps1` and updated `tests/Run-Smoke.ps1`.
 
 ## [1.8.0] — 2026-10-26
 

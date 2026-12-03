@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Automated integration tests for pwxe v1.8.0 Payload Protection (AES-256 + HMAC-SHA256 + DPAPI).

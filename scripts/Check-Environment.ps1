@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   PwX Build Engine environment check (Phase 1).
   Reports availability of Windows PowerShell 5.1, pwsh, .NET SDK, and csc.exe. Does not modify system.

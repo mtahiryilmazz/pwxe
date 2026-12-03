@@ -1,32 +1,7 @@
-# Visual Studio & .NET
-[Bb]in/
-[Oo]bj/
-artifacts/
-*.log
-*.tmp
-pwx_icon_*.ico
-PwX_IconPatched_*.ps1
-
-# Windows
-Thumbs.db
-Desktop.ini
-.DS_Store
-
-# NuGet
-nuget.exe
-*.nupkg
-*.snupkg
-# --- Secrets & Sensitive Data ---
-.env
-.env.*
-!.env.example
-*.key
-*.pem
-*.pfx
-*.p12
-*.snk
-*.keystore
-*.token
-*.cer
-*secret*
-*credentials*
+artifacts/logs/*
+artifacts/test-results/*
+!artifacts/logs/.gitkeep
+!artifacts/test-results/.gitkeep
+bin/
+obj/
+*.exe

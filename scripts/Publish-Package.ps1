@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     pwxe & PowerShell Module - NuGet & PSGallery Automated Packaging & Publishing Script.
