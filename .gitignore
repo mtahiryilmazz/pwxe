@@ -5,3 +5,14 @@ artifacts/test-results/*
 bin/
 obj/
 *.exe
+
+# Local-only docs (kept on disk, excluded from repo)
+docs/
+# Security: never commit keys, certs, or env files
+*.pfx
+*.p12
+*.key
+*.pem
+.env
+.env.*
+
